@@ -43,6 +43,7 @@ class MainSafeController extends Controller
                     $result[] = [
                         'type'      => 'office_main',
                         'office_id' => $ms->owner_id,
+                        'owner_type' => $ms->owner_type,
                         'owner'     => $ms->owner->name ?? 'صندوق فرعي',
                         'balance'   => (float) $ms->balance,
                         'currency'  => 'USD',

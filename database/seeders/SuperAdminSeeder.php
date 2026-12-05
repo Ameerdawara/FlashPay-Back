@@ -14,10 +14,10 @@ class SuperAdminSeeder extends Seeder
     public function run(): void
     {
         User::create([
-            'name'     => 'l',
-            'email'    => 'l',
+            'name'     => 'Anas Admin',
+            'email'    => 'admin@flashpay.com',
             'phone'    => '+351920653719',
-            'password' => Hash::make('l'),
+            'password' => Hash::make('A@a12345678'),
             'role'     => 'super_admin',
             'office_id'  => null,
             'country_id' => null,
