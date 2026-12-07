@@ -27,11 +27,17 @@ class User extends Authenticatable
         'id_card_back',
         'fcm_token',
         'agent_profit_ratio',
+        'salary_usd',
+        'salary_syp',
+
     ];
 
     protected $hidden = [
         'password',
         'remember_token',
+        'salary_usd',
+        'salary_syp',
+
     ];
 
     protected function casts(): array
@@ -41,6 +47,8 @@ class User extends Authenticatable
             'password'           => 'hashed',
             'is_active'          => 'boolean',
             'agent_profit_ratio' => 'float',
+            'salary_usd' => 'float',
+            'salary_syp' => 'float',
         ];
     }
 

@@ -20,12 +20,13 @@ use App\Http\Controllers\BankTransferController;
 use App\Http\Controllers\ElectronicSafeController;
 use App\Http\Controllers\MonthlyClosingController;
 use App\Http\Controllers\ExtraBoxController;
+use App\Http\Controllers\ExpenseController;
+use App\Http\Controllers\SalaryController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use App\Models\User;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Storage;
-
 
 /*
 |--------------------------------------------------------------------------
@@ -175,7 +176,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/safes/transfer-to-office', [SafeActionController::class, 'transferToOfficeSafe']);
         Route::post('/safes/profit/adjust',      [ProfitSafeController::class, 'adjustProfit']);
         Route::post('/safes/transfer-profit',    [ProfitSafeController::class, 'transferProfitToOffice']);
-    });
+      Route::put('/users/{id}/salary', [SalaryController::class, 'update']);
+        });
 
     // ─── 3. Admin فقط ────────────────────────────────────────────────────
     Route::middleware('role:admin')->group(function () {
@@ -198,10 +200,13 @@ Route::middleware('auth:sanctum')->group(function () {
             return $disk->response($path, null, ['Cache-Control' => 'private, max-age=3600']);
         });
 
-        Route::get('/users', function () {
-            $users = User::with(['city', 'country', 'office'])->get();
-            return response()->json(['status' => 'success', 'data' => $users]);
-        });
+        Route::get('/users', function (Request $request) {
+    $users = User::with(['city', 'country', 'office'])->get();
+    if (in_array($request->user()->role, ['super_admin', 'admin'])) {
+        $users->each->makeVisible(['salary_usd', 'salary_syp']);
+    }
+    return response()->json(['status' => 'success', 'data' => $users]);
+});
 
         // قراءة بيانات الصناديق
         Route::get('/safes',        [MainSafeController::class, 'index']);
@@ -250,7 +255,13 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/monthly-closing',                     [MonthlyClosingController::class, 'index']);
         Route::get('/monthly-closing/archived-transfers',  [MonthlyClosingController::class, 'archivedTransfers']);
         Route::get('/monthly-closing/{id}/safes',          [MonthlyClosingController::class, 'safeSnapshots']);
-    });
+    Route::get('/expenses/monthly-report', [ExpenseController::class, 'monthlyReport']); // قبل {id}
+    Route::get('/expenses',                [ExpenseController::class, 'index']);
+    Route::post('/expenses',               [ExpenseController::class, 'store']);
+    Route::delete('/expenses/{id}',        [ExpenseController::class, 'destroy']);
+    Route::post('/salaries/pay',           [ExpenseController::class, 'paySalaries']);
+    
+        });
 
     // ─── 6. Cashier فقط ──────────────────────────────────────────────────
     Route::middleware('role:cashier')->group(function () {
