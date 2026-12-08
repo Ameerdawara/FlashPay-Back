@@ -260,7 +260,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/expenses',               [ExpenseController::class, 'store']);
     Route::delete('/expenses/{id}',        [ExpenseController::class, 'destroy']);
     Route::post('/salaries/pay',           [ExpenseController::class, 'paySalaries']);
-    
+    Route::get('/salaries/employees', [ExpenseController::class, 'employees']);
+Route::post('/salaries/pay-one',  [ExpenseController::class, 'payOne']);
         });
 
     // ─── 6. Cashier فقط ──────────────────────────────────────────────────
