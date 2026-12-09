@@ -53,7 +53,7 @@ Route::get('/media', function (Request $request) {
         && $disk->exists($path),
         404
     );
-
+/** @var \Illuminate\Filesystem\FilesystemAdapter $disk */
     return $disk->response($path, null, ['Cache-Control' => 'public, max-age=86400']);
 });
 
@@ -182,6 +182,10 @@ Route::middleware('auth:sanctum')->group(function () {
     // ─── 3. Admin فقط ────────────────────────────────────────────────────
     Route::middleware('role:admin')->group(function () {
         Route::post('/trading-safe/update-cost',  [TradingSafeController::class, 'updateCostManual']);
+
+        // الأموال المستلمة من الإدارة العامة + إعادتها
+        Route::get('/head-office-funds',          [\App\Http\Controllers\HeadOfficeFundsController::class, 'index']);
+        Route::post('/head-office-funds/return',  [\App\Http\Controllers\HeadOfficeFundsController::class, 'returnFunds']);
     });
 
     // ─── 4. مشتركة (Super Admin + Admin + Accountant + Cashier) ──────────

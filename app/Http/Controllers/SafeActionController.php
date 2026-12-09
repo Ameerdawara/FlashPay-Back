@@ -69,7 +69,7 @@ class SafeActionController extends Controller
                         'currency'         => 'USD',
                         'amount'           => $request->amount,
                         'description'      => 'تحويل من خزنة المكتب إلى '
-                                           . ($request->to_type === 'office_main' ? 'الصندوق الرئيسي' : 'صندوق التداول')
+                                           . ($request->to_type === 'office_main' ? 'صندوق الحوالات' : 'صندوق التداول')
                                            . ($request->notes ? " — {$request->notes}" : ''),
                         'performed_by'     => $request->user()?->id,  // ✅ الإصلاح
                         'balance_after'    => $fromSafe->fresh()->balance,
@@ -124,7 +124,7 @@ class SafeActionController extends Controller
                         'currency'         => 'USD',
                         'amount'           => $request->amount,
                         'description'      => 'تحويل من '
-                                           . ($request->from_type === 'office_main' ? 'الصندوق الرئيسي' : 'صندوق التداول')
+                                           . ($request->from_type === 'office_main' ? 'صندوق الحوالات' : 'صندوق التداول')
                                            . ' إلى خزنة المكتب'
                                            . ($request->notes ? " — {$request->notes}" : ''),
                         'performed_by'     => $request->user()?->id,  // ✅ الإصلاح
