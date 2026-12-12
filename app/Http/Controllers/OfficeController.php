@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Models\Office;
+use App\Models\SuperSafe;
+use App\Models\SuperSafeLog;
 use Illuminate\Http\Request;
 
 use Illuminate\Support\Facades\DB;
@@ -91,6 +93,21 @@ public function destroy(Request $request, $id)
                 'balance' => 0
             ]);
   $office->safe()->create(['balance'=>$validated['balance']]);
+
+            // الرصيد الافتتاحي يُسجَّل كمبلغ مرسل من الإدارة العامة (يظهر للأدمن ويمكنه إعادته).
+            // لا يُخصم من صندوق السوبر هنا لإبقاء السلوك السابق كما هو (السجل فقط).
+            if ((float) $validated['balance'] > 0) {
+                $superBalance = (float) SuperSafe::instance()->balance;
+                SuperSafeLog::create([
+                    'type'           => 'transfer_to_office',
+                    'amount'         => $validated['balance'],
+                    'office_id'      => $office->id,
+                    'office_name'    => $office->name,
+                    'note'           => 'رصيد افتتاحي عند إنشاء المكتب',
+                    'balance_before' => $superBalance,
+                    'balance_after'  => $superBalance,
+                ]);
+            }
             // 3. إنشاء صندوق التداول (Trading Safe) للدولار (currency_id = 1)
             $office->tradingSafes()->create([
                 'currency_id' => 1,
