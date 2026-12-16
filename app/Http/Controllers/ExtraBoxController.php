@@ -74,7 +74,7 @@ class ExtraBoxController extends Controller
                     'name'      => $request->name,
                     'amount'    => 0, // عمود قديم
                     'office_id' => $request->office_id,
-                    'currency'  => array_key_first($byCurrency) ?? 'USD', // عمود قديم
+                    'currency'  => 'USD', // عمود قديم قصير (لا يتسع لـ SHAM_USD) ولم يعد مستخدماً
                 ]);
 
                 foreach ($byCurrency as $currency => $v) {
