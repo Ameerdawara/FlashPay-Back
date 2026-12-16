@@ -21,7 +21,30 @@ class ExtraBox extends Model
         'KWD' => 'دينار كويتي',
         'SAR' => 'ريال سعودي',
         'QAR' => 'ريال قطري',
+        // عملات مرتبطة بالخزنة الإلكترونية
+        'SHAM_USD' => 'شام كاش دولار',
+        'SHAM_SYP' => 'شام كاش ليرة',
+        'USDT'     => 'USDT',
     ];
+
+    /**
+     * ربط العملة بخزنة: الإيداع في الصندوق يخصم من الخزنة، والسحب يُعيد إليها.
+     * العملات غير المذكورة هنا (EUR, KWD, SAR, QAR) مستقلة ولا ترتبط بأي خزنة.
+     *   office => OfficeSafe  (balance = دولار، balance_sy = ليرة)
+     *   esafe  => ElectronicSafe (usd_sham_cash, syp_sham_cash, usdt)
+     */
+    public const SAFE_LINKS = [
+        'USD'      => ['office', 'balance'],
+        'SYP'      => ['office', 'balance_sy'],
+        'SHAM_USD' => ['esafe',  'usd_sham_cash'],
+        'SHAM_SYP' => ['esafe',  'syp_sham_cash'],
+        'USDT'     => ['esafe',  'usdt'],
+    ];
+
+    public static function safeLink(string $code): ?array
+    {
+        return self::SAFE_LINKS[$code] ?? null;
+    }
 
     public static function currencyCodes(): array
     {

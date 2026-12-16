@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\ElectronicSafe;
 use App\Models\ExtraBox;
 use App\Models\ExtraBoxBalance;
 use App\Models\OfficeSafe;
@@ -147,6 +148,8 @@ class ExtraBoxController extends Controller
 
     // ─── POST /extra-boxes/{id}/deposit ──────────────────────────────────
     // body: { currency, amount, notes }
+    // USD/SYP: يُخصم من خزنة المكتب — SHAM_USD/SHAM_SYP/USDT: يُخصم من الخزنة الإلكترونية
+    // باقي العملات: مستقلة
     public function deposit(Request $request, $id)
     {
         return $this->moveMoney($request, $id, 'deposit');
@@ -154,7 +157,8 @@ class ExtraBoxController extends Controller
 
     // ─── POST /extra-boxes/{id}/withdraw ─────────────────────────────────
     // body: { currency, amount, notes }
-    // السحب مسموح حتى لو النتيجة سالبة (مديونية)
+    // العملات المرتبطة بخزنة: يُعاد المبلغ إلى الخزنة، ولا يُسمح بالسحب أكثر من رصيد الصندوق
+    // العملات المستقلة: السحب مسموح حتى لو النتيجة سالبة (مديونية)
     public function withdraw(Request $request, $id)
     {
         return $this->moveMoney($request, $id, 'withdraw');
@@ -174,6 +178,18 @@ class ExtraBoxController extends Controller
                 $currency = strtoupper($request->currency);
                 $amount   = (float)$request->amount;
                 $balance  = $this->lockBalance($box, $currency);
+                $link     = ExtraBox::safeLink($currency);
+
+                // السحب من عملة مرتبطة بخزنة يجب أن يكون من رصيد موجود فعلاً
+                if ($link && $type === 'withdraw' && (float)$balance->amount < $amount) {
+                    throw new \Exception('رصيد الصندوق بهذه العملة غير كافٍ — المتاح: '
+                        . number_format((float)$balance->amount, 2));
+                }
+
+                // الخزنة المرتبطة: الإيداع في الصندوق = خصم منها، والسحب = إعادة إليها
+                if ($link) {
+                    $this->applySafeLink($request, $box, $currency, $amount, $type, $link);
+                }
 
                 $type === 'deposit'
                     ? $balance->increment('amount', $amount)
@@ -205,6 +221,64 @@ class ExtraBoxController extends Controller
         } catch (\Exception $e) {
             return response()->json(['status' => 'error', 'message' => $e->getMessage()], 400);
         }
+    }
+
+    // ─── مساعد: تطبيق الربط مع الخزنة (خصم عند الإيداع / إعادة عند السحب) ───
+    private function applySafeLink(Request $request, ExtraBox $box, string $currency, float $amount, string $type, array $link): void
+    {
+        [$kind, $field] = $link;
+        $isDeposit  = $type === 'deposit';                 // إيداع في الصندوق
+        $safeAction = $isDeposit ? 'withdraw' : 'deposit'; // على الخزنة العكس
+        $notes      = $request->notes ? " — {$request->notes}" : '';
+        $curName    = ExtraBox::currencyName($currency);
+
+        if ($kind === 'office') {
+            $safe = OfficeSafe::where('office_id', $box->office_id)->lockForUpdate()->first();
+            if (!$safe) {
+                throw new \Exception('هذا المكتب لا يملك خزنة!');
+            }
+            $current = (float)($safe->$field ?? 0);
+            if ($isDeposit && $current < $amount) {
+                throw new \Exception("رصيد {$curName} في خزنة المكتب غير كافٍ — المتاح: " . number_format($current, 2));
+            }
+            $safe->$field = $isDeposit ? $current - $amount : $current + $amount;
+            $safe->save();
+
+            $this->writeLog([
+                'office_id'        => $box->office_id,
+                'safe_type'        => 'office_safe',
+                'action_type'      => $safeAction,
+                'currency'         => $currency,
+                'amount'           => $amount,
+                'description'      => ($isDeposit ? "خصم لإيداع في" : "إعادة من") . " صندوق إضافي [{$box->name}] ({$curName})" . $notes,
+                'performed_by'     => $request->user()?->id,
+                'balance_after'    => (float)$safe->balance,
+                'balance_sy_after' => (float)($safe->balance_sy ?? 0),
+            ]);
+            return;
+        }
+
+        // الخزنة الإلكترونية (شام كاش / USDT)
+        ElectronicSafe::firstOrCreate(['office_id' => $box->office_id]);
+        $safe = ElectronicSafe::where('office_id', $box->office_id)->lockForUpdate()->firstOrFail();
+        $current = (float)($safe->$field ?? 0);
+        if ($isDeposit && $current < $amount) {
+            throw new \Exception("رصيد {$curName} في الخزنة الإلكترونية غير كافٍ — المتاح: " . number_format($current, 2));
+        }
+        $safe->$field = $isDeposit ? $current - $amount : $current + $amount;
+        $safe->save();
+
+        $this->writeLog([
+            'office_id'        => $box->office_id,
+            'safe_type'        => 'electronic_safe',
+            'action_type'      => $safeAction,
+            'currency'         => $currency,
+            'amount'           => $amount,
+            'description'      => ($isDeposit ? "خصم لإيداع في" : "إعادة من") . " صندوق إضافي [{$box->name}] ({$curName})" . $notes,
+            'performed_by'     => $request->user()?->id,
+            'balance_after'    => (float)$safe->$field,
+            'balance_sy_after' => 0,
+        ]);
     }
 
     // ─── POST /extra-boxes/{id}/transfer-to-office ───────────────────────
