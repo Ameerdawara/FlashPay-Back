@@ -117,12 +117,22 @@ class ExtraBoxController extends Controller
                             'performed_by' => $request->user()?->id,
                         ], $this->balanceCols($currency, $net)));
                     }
+
+                    // العملات المرتبطة بخزنة: «منه» يُخصم من الخزنة، و«عليه» يُضاف إليها
+                    if ($link = ExtraBox::safeLink($currency)) {
+                        if ($debit > 0) {
+                            $this->applySafeLink($request, $box, $currency, $debit, 'deposit', $link, 'رصيد افتتاحي (منه)');
+                        }
+                        if ($credit > 0) {
+                            $this->applySafeLink($request, $box, $currency, $credit, 'withdraw', $link, 'رصيد افتتاحي (عليه)');
+                        }
+                    }
                 }
 
                 return $box;
             });
         } catch (\Exception $e) {
-            return response()->json(['status' => 'error', 'message' => $e->getMessage()], 500);
+            return response()->json(['status' => 'error', 'message' => $e->getMessage()], 400);
         }
 
         return response()->json([
@@ -224,12 +234,12 @@ class ExtraBoxController extends Controller
     }
 
     // ─── مساعد: تطبيق الربط مع الخزنة (خصم عند الإيداع / إعادة عند السحب) ───
-    private function applySafeLink(Request $request, ExtraBox $box, string $currency, float $amount, string $type, array $link): void
+    private function applySafeLink(Request $request, ExtraBox $box, string $currency, float $amount, string $type, array $link, ?string $noteOverride = null): void
     {
         [$kind, $field] = $link;
         $isDeposit  = $type === 'deposit';                 // إيداع في الصندوق
         $safeAction = $isDeposit ? 'withdraw' : 'deposit'; // على الخزنة العكس
-        $notes      = $request->notes ? " — {$request->notes}" : '';
+        $notes      = $noteOverride ? " — {$noteOverride}" : ($request->notes ? " — {$request->notes}" : '');
         $curName    = ExtraBox::currencyName($currency);
 
         if ($kind === 'office') {
@@ -305,6 +315,12 @@ class ExtraBoxController extends Controller
             return DB::transaction(function () use ($request, $id) {
                 $box         = $this->lockBox($request, $id);
                 $boxCurrency = strtoupper($request->currency);
+
+                // شام كاش / USDT: النقل يذهب إلى الخزنة الإلكترونية (نفس العملة، بدون سعر صرف)
+                $link = ExtraBox::safeLink($boxCurrency);
+                if ($link && $link[0] === 'esafe') {
+                    return $this->transferToElectronicSafe($request, $box, $boxCurrency, $link[1]);
+                }
 
                 $target = strtoupper($request->target_currency
                     ?? (in_array($boxCurrency, ['USD', 'SYP']) ? $boxCurrency : ''));
@@ -386,6 +402,59 @@ class ExtraBoxController extends Controller
         } catch (\Exception $e) {
             return response()->json(['status' => 'error', 'message' => $e->getMessage()], 400);
         }
+    }
+
+    // ─── نقل من صندوق إضافي (شام كاش / USDT) إلى الخزنة الإلكترونية ──────────
+    private function transferToElectronicSafe(Request $request, ExtraBox $box, string $currency, string $field)
+    {
+        $amount = (float)$request->amount;
+        $curName = ExtraBox::currencyName($currency);
+
+        $boxRow = $this->lockBalance($box, $currency);
+        if ((float)$boxRow->amount < $amount) {
+            throw new \Exception('رصيد الصندوق بهذه العملة غير كافٍ — المتاح: ' . number_format((float)$boxRow->amount, 2));
+        }
+
+        ElectronicSafe::firstOrCreate(['office_id' => $box->office_id]);
+        $safe = ElectronicSafe::where('office_id', $box->office_id)->lockForUpdate()->firstOrFail();
+
+        $boxRow->decrement('amount', $amount);
+        $safe->$field = (float)($safe->$field ?? 0) + $amount;
+        $safe->save();
+
+        $boxBalance = (float)$boxRow->fresh()->amount;
+
+        $this->writeLog(array_merge([
+            'office_id'    => $box->office_id,
+            'safe_type'    => 'extra_box',
+            'action_type'  => 'transfer',
+            'currency'     => $currency,
+            'amount'       => $amount,
+            'description'  => "تحويل من صندوق [{$box->name}] إلى الخزنة الإلكترونية ({$curName}) — {$request->notes}",
+            'performed_by' => $request->user()?->id,
+        ], $this->balanceCols($currency, $boxBalance)));
+
+        $this->writeLog([
+            'office_id'        => $box->office_id,
+            'safe_type'        => 'electronic_safe',
+            'action_type'      => 'deposit',
+            'currency'         => $currency,
+            'amount'           => $amount,
+            'description'      => "استلام من صندوق [{$box->name}] ({$curName}) — {$request->notes}",
+            'performed_by'     => $request->user()?->id,
+            'balance_after'    => (float)$safe->$field,
+            'balance_sy_after' => 0,
+        ]);
+
+        return response()->json([
+            'status'          => 'success',
+            'message'         => 'تم التحويل إلى الخزنة الإلكترونية بنجاح',
+            'box_balance'     => $boxBalance,
+            'box_currency'    => $currency,
+            'received_amount' => $amount,
+            'target_currency' => $currency,
+            'target_safe'     => 'electronic_safe',
+        ]);
     }
 
     public function destroy(Request $request, $id)
