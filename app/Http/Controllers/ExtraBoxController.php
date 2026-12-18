@@ -304,7 +304,8 @@ class ExtraBoxController extends Controller
         ]);
     }
 
-    // ─── POST /extra-boxes/{id}/transfer-to-office ───────────────────────
+    // ─── POST /extra-boxes/{id}/transfer-to-office  (= تسديد دين «عليه») ──
+    // لا يُقبل إلا على رصيد «عليه» وبمبلغ لا يتجاوز الدين الحالي
     /**
      * body: { currency, amount, notes, target_currency: USD|SYP, rate }
      *  - currency        : عملة الصندوق التي يُسحب منها المبلغ
@@ -358,6 +359,7 @@ class ExtraBoxController extends Controller
                     ->lockForUpdate()->firstOrFail();
 
                 $boxBalanceRow = $this->lockBalance($box, $boxCurrency);
+                $this->assertSettleable($boxBalanceRow, $amount, $boxCurrency);
 
                 // التحويل مسموح حتى لو النتيجة سالبة (مديونية)
                 $boxBalanceRow->decrement('amount', $amount);
@@ -428,6 +430,7 @@ class ExtraBoxController extends Controller
         $curName = ExtraBox::currencyName($currency);
 
         $boxRow = $this->lockBalance($box, $currency);
+        $this->assertSettleable($boxRow, $amount, $currency);
 
         ElectronicSafe::firstOrCreate(['office_id' => $box->office_id]);
         $safe = ElectronicSafe::where('office_id', $box->office_id)->lockForUpdate()->firstOrFail();
@@ -520,6 +523,24 @@ class ExtraBoxController extends Controller
         ]);
 
         return response()->json(['status' => 'success', 'count' => $data->count(), 'data' => $data]);
+    }
+
+    // ─── مساعد: التسديد يكون فقط على رصيد «عليه» وبحد أقصى قيمة الدين ────────
+    // (رصيد «له» دخل الخزنة أصلاً عند تسجيله، فلا معنى لتسديده)
+    private function assertSettleable(ExtraBoxBalance $row, float $amount, string $currency): void
+    {
+        $balance = (float)$row->amount;
+
+        if ($balance <= 0.000001) {
+            $state = $balance < -0.000001
+                ? 'رصيد الصندوق بهذه العملة «له» ' . number_format(abs($balance), 2)
+                : 'رصيد الصندوق بهذه العملة متوازن';
+            throw new \Exception("لا يوجد دين «عليه» بعملة {$currency} للتسديد — {$state}");
+        }
+
+        if ($amount > $balance + 0.000001) {
+            throw new \Exception('مبلغ التسديد أكبر من الدين الحالي — المتاح للتسديد: ' . number_format($balance, 2) . " {$currency}");
+        }
     }
 
     // ─── مساعد: نص أثر العملية على الخزنة المرتبطة ───────────────────────
