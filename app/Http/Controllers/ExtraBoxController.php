@@ -45,7 +45,7 @@ class ExtraBoxController extends Controller
 
         $user = $request->user();
         if ($user && $user->role !== 'super_admin' && (int)$request->office_id !== (int)$user->office_id) {
-            return response()->json(['status' => 'error', 'message' => 'غير مصرح لك بإضافة صندوق لمكتب آخر'], 403);
+            return response()->json(['status' => 'error', 'message' => 'غير مصرح لك بفتح حساب لمكتب آخر'], 403);
         }
 
         $rows = $request->input('balances');
@@ -101,7 +101,7 @@ class ExtraBoxController extends Controller
                             'action_type'  => 'deposit',
                             'currency'     => $currency,
                             'amount'       => $debit,
-                            'description'  => "إيداع أولي (منه) بعملة {$curName} عند إنشاء صندوق: {$box->name}",
+                            'description'  => "رصيد افتتاحي (عليه) بعملة {$curName} عند فتح حساب: {$box->name}",
                             'performed_by' => $request->user()?->id,
                         ], $this->balanceCols($currency, $net)));
                     }
@@ -113,7 +113,7 @@ class ExtraBoxController extends Controller
                             'action_type'  => 'withdraw',
                             'currency'     => $currency,
                             'amount'       => $credit,
-                            'description'  => "مديونية أولية (عليه) بعملة {$curName} عند إنشاء صندوق: {$box->name}",
+                            'description'  => "رصيد افتتاحي (له) بعملة {$curName} عند فتح حساب: {$box->name}",
                             'performed_by' => $request->user()?->id,
                         ], $this->balanceCols($currency, $net)));
                     }
@@ -121,10 +121,10 @@ class ExtraBoxController extends Controller
                     // العملات المرتبطة بخزنة: «منه» يُخصم من الخزنة، و«عليه» يُضاف إليها
                     if ($link = ExtraBox::safeLink($currency)) {
                         if ($debit > 0) {
-                            $this->applySafeLink($request, $box, $currency, $debit, 'deposit', $link, 'رصيد افتتاحي (منه)');
+                            $this->applySafeLink($request, $box, $currency, $debit, 'deposit', $link, 'رصيد افتتاحي (عليه)');
                         }
                         if ($credit > 0) {
-                            $this->applySafeLink($request, $box, $currency, $credit, 'withdraw', $link, 'رصيد افتتاحي (عليه)');
+                            $this->applySafeLink($request, $box, $currency, $credit, 'withdraw', $link, 'رصيد افتتاحي (له)');
                         }
                     }
                 }
@@ -137,7 +137,7 @@ class ExtraBoxController extends Controller
 
         return response()->json([
             'status'  => 'success',
-            'message' => 'تم إنشاء الصندوق بنجاح',
+            'message' => 'تم فتح الحساب بنجاح',
             'data'    => $box->load('balances'),
         ], 201);
     }
@@ -156,19 +156,20 @@ class ExtraBoxController extends Controller
         return response()->json(['status' => 'success', 'message' => 'تم التعديل بنجاح', 'data' => $box->load('balances')], 200);
     }
 
-    // ─── POST /extra-boxes/{id}/deposit ──────────────────────────────────
+    // ─── حسابات الديون: الرصيد الموجب = «عليه» (دين على الشخص)، السالب = «له» ───
+
+    // ─── POST /extra-boxes/{id}/deposit  (= «عليه») ──────────────────────
     // body: { currency, amount, notes }
-    // USD/SYP: يُخصم من خزنة المكتب — SHAM_USD/SHAM_SYP/USDT: يُخصم من الخزنة الإلكترونية
+    // تسليم مبلغ للشخص: يزيد دينه. USD/SYP يُخصم من خزنة المكتب، SHAM_USD/SHAM_SYP/USDT من الخزنة الإلكترونية.
     // باقي العملات: مستقلة
     public function deposit(Request $request, $id)
     {
         return $this->moveMoney($request, $id, 'deposit');
     }
 
-    // ─── POST /extra-boxes/{id}/withdraw ─────────────────────────────────
+    // ─── POST /extra-boxes/{id}/withdraw  (= «له») ───────────────────────
     // body: { currency, amount, notes }
-    // العملات المرتبطة بخزنة: يُعاد المبلغ إلى الخزنة، ولا يُسمح بالسحب أكثر من رصيد الصندوق
-    // العملات المستقلة: السحب مسموح حتى لو النتيجة سالبة (مديونية)
+    // استلام مبلغ من الشخص: يُنقص دينه (وقد يصير الرصيد «له»). العملات المرتبطة تُضاف المبالغ إلى الخزنة.
     public function withdraw(Request $request, $id)
     {
         return $this->moveMoney($request, $id, 'withdraw');
@@ -190,12 +191,6 @@ class ExtraBoxController extends Controller
                 $balance  = $this->lockBalance($box, $currency);
                 $link     = ExtraBox::safeLink($currency);
 
-                // السحب من عملة مرتبطة بخزنة يجب أن يكون من رصيد موجود فعلاً
-                if ($link && $type === 'withdraw' && (float)$balance->amount < $amount) {
-                    throw new \Exception('رصيد الصندوق بهذه العملة غير كافٍ — المتاح: '
-                        . number_format((float)$balance->amount, 2));
-                }
-
                 // الخزنة المرتبطة: الإيداع في الصندوق = خصم منها، والسحب = إعادة إليها
                 if ($link) {
                     $this->applySafeLink($request, $box, $currency, $amount, $type, $link);
@@ -206,8 +201,7 @@ class ExtraBoxController extends Controller
                     : $balance->decrement('amount', $amount);
 
                 $newBalance = (float)$balance->fresh()->amount;
-                $word       = $type === 'deposit' ? 'إيداع' : 'سحب';
-                $prep       = $type === 'deposit' ? 'في' : 'من';
+                $label      = $type === 'deposit' ? 'تسجيل «عليه»' : 'تسجيل «له»';
 
                 $this->writeLog(array_merge([
                     'office_id'    => $box->office_id,
@@ -215,14 +209,14 @@ class ExtraBoxController extends Controller
                     'action_type'  => $type,
                     'currency'     => $currency,
                     'amount'       => $amount,
-                    'description'  => "{$word} ({$currency}) {$prep} صندوق إضافي: {$box->name}"
+                    'description'  => "{$label} ({$currency}) على حساب: {$box->name}"
                                    . ($request->notes ? " — {$request->notes}" : ''),
                     'performed_by' => $request->user()?->id,
                 ], $this->balanceCols($currency, $newBalance)));
 
                 return response()->json([
                     'status'      => 'success',
-                    'message'     => $type === 'deposit' ? 'تم الإيداع بنجاح' : 'تم السحب بنجاح',
+                    'message'     => $type === 'deposit' ? 'تم تسجيل المبلغ عليه' : 'تم تسجيل المبلغ له',
                     'new_balance' => $newBalance,
                     'currency'    => $currency,
                     'balances'    => $box->balances()->get(),
@@ -260,7 +254,7 @@ class ExtraBoxController extends Controller
                 'action_type'      => $safeAction,
                 'currency'         => $currency,
                 'amount'           => $amount,
-                'description'      => ($isDeposit ? "خصم لإيداع في" : "إعادة من") . " صندوق إضافي [{$box->name}] ({$curName})" . $notes,
+                'description'      => ($isDeposit ? "تسليم مبلغ لحساب" : "استلام من حساب") . " [{$box->name}] ({$curName})" . $notes,
                 'performed_by'     => $request->user()?->id,
                 'balance_after'    => (float)$safe->balance,
                 'balance_sy_after' => (float)($safe->balance_sy ?? 0),
@@ -284,7 +278,7 @@ class ExtraBoxController extends Controller
             'action_type'      => $safeAction,
             'currency'         => $currency,
             'amount'           => $amount,
-            'description'      => ($isDeposit ? "خصم لإيداع في" : "إعادة من") . " صندوق إضافي [{$box->name}] ({$curName})" . $notes,
+            'description'      => ($isDeposit ? "تسليم مبلغ لحساب" : "استلام من حساب") . " [{$box->name}] ({$curName})" . $notes,
             'performed_by'     => $request->user()?->id,
             'balance_after'    => (float)$safe->$field,
             'balance_sy_after' => 0,
@@ -371,7 +365,7 @@ class ExtraBoxController extends Controller
                     'action_type'  => 'transfer',
                     'currency'     => $boxCurrency,
                     'amount'       => $amount,
-                    'description'  => "تحويل من صندوق [{$box->name}] إلى خزنة المكتب{$rateText} — {$request->notes}",
+                    'description'  => "تسديد من حساب [{$box->name}] إلى خزنة المكتب{$rateText} — {$request->notes}",
                     'performed_by' => $request->user()?->id,
                 ], $this->balanceCols($boxCurrency, $boxBalance)));
 
@@ -382,7 +376,7 @@ class ExtraBoxController extends Controller
                     'action_type'      => 'deposit',
                     'currency'         => $target,
                     'amount'           => $received,
-                    'description'      => "استلام من صندوق [{$box->name}] ({$amount} {$boxCurrency}){$rateText} — {$request->notes}",
+                    'description'      => "استلام تسديد من حساب [{$box->name}] ({$amount} {$boxCurrency}){$rateText} — {$request->notes}",
                     'performed_by'     => $request->user()?->id,
                     'balance_after'    => $officeSafeBalance,
                     'balance_sy_after' => $officeSafeBalanceSy,
@@ -390,7 +384,7 @@ class ExtraBoxController extends Controller
 
                 return response()->json([
                     'status'                 => 'success',
-                    'message'                => 'تم التحويل إلى خزنة المكتب بنجاح',
+                    'message'                => 'تم التسديد إلى خزنة المكتب بنجاح',
                     'box_balance'            => $boxBalance,
                     'box_currency'           => $boxCurrency,
                     'office_safe_balance'    => $officeSafeBalance,
@@ -411,9 +405,6 @@ class ExtraBoxController extends Controller
         $curName = ExtraBox::currencyName($currency);
 
         $boxRow = $this->lockBalance($box, $currency);
-        if ((float)$boxRow->amount < $amount) {
-            throw new \Exception('رصيد الصندوق بهذه العملة غير كافٍ — المتاح: ' . number_format((float)$boxRow->amount, 2));
-        }
 
         ElectronicSafe::firstOrCreate(['office_id' => $box->office_id]);
         $safe = ElectronicSafe::where('office_id', $box->office_id)->lockForUpdate()->firstOrFail();
@@ -430,7 +421,7 @@ class ExtraBoxController extends Controller
             'action_type'  => 'transfer',
             'currency'     => $currency,
             'amount'       => $amount,
-            'description'  => "تحويل من صندوق [{$box->name}] إلى الخزنة الإلكترونية ({$curName}) — {$request->notes}",
+            'description'  => "تسديد من حساب [{$box->name}] إلى الخزنة الإلكترونية ({$curName}) — {$request->notes}",
             'performed_by' => $request->user()?->id,
         ], $this->balanceCols($currency, $boxBalance)));
 
@@ -440,7 +431,7 @@ class ExtraBoxController extends Controller
             'action_type'      => 'deposit',
             'currency'         => $currency,
             'amount'           => $amount,
-            'description'      => "استلام من صندوق [{$box->name}] ({$curName}) — {$request->notes}",
+            'description'      => "استلام تسديد من حساب [{$box->name}] ({$curName}) — {$request->notes}",
             'performed_by'     => $request->user()?->id,
             'balance_after'    => (float)$safe->$field,
             'balance_sy_after' => 0,
@@ -448,7 +439,7 @@ class ExtraBoxController extends Controller
 
         return response()->json([
             'status'          => 'success',
-            'message'         => 'تم التحويل إلى الخزنة الإلكترونية بنجاح',
+            'message'         => 'تم التسديد إلى الخزنة الإلكترونية بنجاح',
             'box_balance'     => $boxBalance,
             'box_currency'    => $currency,
             'received_amount' => $amount,
@@ -466,7 +457,7 @@ class ExtraBoxController extends Controller
             $box->delete();
         });
 
-        return response()->json(['status' => 'success', 'message' => 'تم حذف الصندوق بنجاح'], 200);
+        return response()->json(['status' => 'success', 'message' => 'تم حذف الحساب بنجاح'], 200);
     }
 
     // ─── مساعد: تقييد الصناديق بمكتب المستخدم (إلا super_admin) ───────────
