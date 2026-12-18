@@ -45,7 +45,7 @@ class ExtraBoxController extends Controller
 
         $user = $request->user();
         if ($user && $user->role !== 'super_admin' && (int)$request->office_id !== (int)$user->office_id) {
-            return response()->json(['status' => 'error', 'message' => 'غير مصرح لك بفتح حساب لمكتب آخر'], 403);
+            return response()->json(['status' => 'error', 'message' => 'غير مصرح لك بإضافة صندوق لمكتب آخر'], 403);
         }
 
         $rows = $request->input('balances');
@@ -101,7 +101,7 @@ class ExtraBoxController extends Controller
                             'action_type'  => 'deposit',
                             'currency'     => $currency,
                             'amount'       => $debit,
-                            'description'  => "رصيد افتتاحي (عليه) بعملة {$curName} عند فتح حساب: {$box->name}",
+                            'description'  => "رصيد افتتاحي (عليه) بعملة {$curName} عند إنشاء صندوق: {$box->name}",
                             'performed_by' => $request->user()?->id,
                         ], $this->balanceCols($currency, $net)));
                     }
@@ -113,7 +113,7 @@ class ExtraBoxController extends Controller
                             'action_type'  => 'withdraw',
                             'currency'     => $currency,
                             'amount'       => $credit,
-                            'description'  => "رصيد افتتاحي (له) بعملة {$curName} عند فتح حساب: {$box->name}",
+                            'description'  => "رصيد افتتاحي (له) بعملة {$curName} عند إنشاء صندوق: {$box->name}",
                             'performed_by' => $request->user()?->id,
                         ], $this->balanceCols($currency, $net)));
                     }
@@ -137,7 +137,7 @@ class ExtraBoxController extends Controller
 
         return response()->json([
             'status'  => 'success',
-            'message' => 'تم فتح الحساب بنجاح',
+            'message' => 'تم إنشاء الصندوق بنجاح',
             'data'    => $box->load('balances'),
         ], 201);
     }
@@ -209,7 +209,7 @@ class ExtraBoxController extends Controller
                     'action_type'  => $type,
                     'currency'     => $currency,
                     'amount'       => $amount,
-                    'description'  => "{$label} ({$currency}) على حساب: {$box->name}"
+                    'description'  => "{$label} ({$currency}) على صندوق: {$box->name}"
                                    . ($request->notes ? " — {$request->notes}" : ''),
                     'performed_by' => $request->user()?->id,
                 ], $this->balanceCols($currency, $newBalance)));
@@ -254,7 +254,7 @@ class ExtraBoxController extends Controller
                 'action_type'      => $safeAction,
                 'currency'         => $currency,
                 'amount'           => $amount,
-                'description'      => ($isDeposit ? "تسليم مبلغ لحساب" : "استلام من حساب") . " [{$box->name}] ({$curName})" . $notes,
+                'description'      => ($isDeposit ? "تسليم مبلغ لصندوق" : "استلام من صندوق") . " [{$box->name}] ({$curName})" . $notes,
                 'performed_by'     => $request->user()?->id,
                 'balance_after'    => (float)$safe->balance,
                 'balance_sy_after' => (float)($safe->balance_sy ?? 0),
@@ -278,7 +278,7 @@ class ExtraBoxController extends Controller
             'action_type'      => $safeAction,
             'currency'         => $currency,
             'amount'           => $amount,
-            'description'      => ($isDeposit ? "تسليم مبلغ لحساب" : "استلام من حساب") . " [{$box->name}] ({$curName})" . $notes,
+            'description'      => ($isDeposit ? "تسليم مبلغ لصندوق" : "استلام من صندوق") . " [{$box->name}] ({$curName})" . $notes,
             'performed_by'     => $request->user()?->id,
             'balance_after'    => (float)$safe->$field,
             'balance_sy_after' => 0,
@@ -365,7 +365,7 @@ class ExtraBoxController extends Controller
                     'action_type'  => 'transfer',
                     'currency'     => $boxCurrency,
                     'amount'       => $amount,
-                    'description'  => "تسديد من حساب [{$box->name}] إلى خزنة المكتب{$rateText} — {$request->notes}",
+                    'description'  => "تسديد من صندوق [{$box->name}] إلى خزنة المكتب{$rateText} — {$request->notes}",
                     'performed_by' => $request->user()?->id,
                 ], $this->balanceCols($boxCurrency, $boxBalance)));
 
@@ -376,7 +376,7 @@ class ExtraBoxController extends Controller
                     'action_type'      => 'deposit',
                     'currency'         => $target,
                     'amount'           => $received,
-                    'description'      => "استلام تسديد من حساب [{$box->name}] ({$amount} {$boxCurrency}){$rateText} — {$request->notes}",
+                    'description'      => "استلام تسديد من صندوق [{$box->name}] ({$amount} {$boxCurrency}){$rateText} — {$request->notes}",
                     'performed_by'     => $request->user()?->id,
                     'balance_after'    => $officeSafeBalance,
                     'balance_sy_after' => $officeSafeBalanceSy,
@@ -421,7 +421,7 @@ class ExtraBoxController extends Controller
             'action_type'  => 'transfer',
             'currency'     => $currency,
             'amount'       => $amount,
-            'description'  => "تسديد من حساب [{$box->name}] إلى الخزنة الإلكترونية ({$curName}) — {$request->notes}",
+            'description'  => "تسديد من صندوق [{$box->name}] إلى الخزنة الإلكترونية ({$curName}) — {$request->notes}",
             'performed_by' => $request->user()?->id,
         ], $this->balanceCols($currency, $boxBalance)));
 
@@ -431,7 +431,7 @@ class ExtraBoxController extends Controller
             'action_type'      => 'deposit',
             'currency'         => $currency,
             'amount'           => $amount,
-            'description'      => "استلام تسديد من حساب [{$box->name}] ({$curName}) — {$request->notes}",
+            'description'      => "استلام تسديد من صندوق [{$box->name}] ({$curName}) — {$request->notes}",
             'performed_by'     => $request->user()?->id,
             'balance_after'    => (float)$safe->$field,
             'balance_sy_after' => 0,
@@ -457,7 +457,7 @@ class ExtraBoxController extends Controller
             $box->delete();
         });
 
-        return response()->json(['status' => 'success', 'message' => 'تم حذف الحساب بنجاح'], 200);
+        return response()->json(['status' => 'success', 'message' => 'تم حذف الصندوق بنجاح'], 200);
     }
 
     // ─── مساعد: تقييد الصناديق بمكتب المستخدم (إلا super_admin) ───────────
