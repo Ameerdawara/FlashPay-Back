@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\ElectronicSafe;
 use App\Models\ExtraBox;
 use App\Models\ExtraBoxBalance;
+use App\Models\ExtraBoxLog;
 use App\Models\OfficeSafe;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -118,6 +119,20 @@ class ExtraBoxController extends Controller
                         ], $this->balanceCols($currency, $net)));
                     }
 
+                    // سجل الصندوق: الرصيد الافتتاحي
+                    $linkInfo = ExtraBox::safeLink($currency);
+                    $running  = 0.0;
+                    if ($debit > 0) {
+                        $running += $debit;
+                        $this->boxLog($box, 'on', $currency, $debit, $running, 'رصيد افتتاحي',
+                            $this->safeEffect($linkInfo, $currency, 'on'), $request->user()?->id);
+                    }
+                    if ($credit > 0) {
+                        $running -= $credit;
+                        $this->boxLog($box, 'for', $currency, $credit, $running, 'رصيد افتتاحي',
+                            $this->safeEffect($linkInfo, $currency, 'for'), $request->user()?->id);
+                    }
+
                     // العملات المرتبطة بخزنة: «منه» يُخصم من الخزنة، و«عليه» يُضاف إليها
                     if ($link = ExtraBox::safeLink($currency)) {
                         if ($debit > 0) {
@@ -202,6 +217,10 @@ class ExtraBoxController extends Controller
 
                 $newBalance = (float)$balance->fresh()->amount;
                 $label      = $type === 'deposit' ? 'تسجيل «عليه»' : 'تسجيل «له»';
+                $logType    = $type === 'deposit' ? 'on' : 'for';
+
+                $this->boxLog($box, $logType, $currency, $amount, $newBalance, $request->notes,
+                    $this->safeEffect($link, $currency, $logType), $request->user()?->id);
 
                 $this->writeLog(array_merge([
                     'office_id'    => $box->office_id,
@@ -358,6 +377,10 @@ class ExtraBoxController extends Controller
                     ? ''
                     : " (سعر الصرف: 1 {$boxCurrency} = " . rtrim(rtrim(number_format($rate, 6, '.', ''), '0'), '.') . " {$target})";
 
+                $this->boxLog($box, 'settle', $boxCurrency, $amount, $boxBalance, $request->notes,
+                    'أُضيف ' . number_format($received, 2) . " {$target} إلى خزنة المكتب{$rateText}",
+                    $request->user()?->id);
+
                 // ─ log الصندوق الإضافي (المُرسِل) — بعملة السحب ─
                 $this->writeLog(array_merge([
                     'office_id'    => $box->office_id,
@@ -415,6 +438,9 @@ class ExtraBoxController extends Controller
 
         $boxBalance = (float)$boxRow->fresh()->amount;
 
+        $this->boxLog($box, 'settle', $currency, $amount, $boxBalance, $request->notes,
+            "أُضيف إلى الخزنة الإلكترونية ({$curName})", $request->user()?->id);
+
         $this->writeLog(array_merge([
             'office_id'    => $box->office_id,
             'safe_type'    => 'extra_box',
@@ -458,6 +484,77 @@ class ExtraBoxController extends Controller
         });
 
         return response()->json(['status' => 'success', 'message' => 'تم حذف الصندوق بنجاح'], 200);
+    }
+
+    // ─── GET /extra-boxes/{id}/logs ──────────────────────────────────────
+    // سجل عمليات صندوق واحد (الأحدث أولاً)
+    public function logs(Request $request, $id)
+    {
+        $box = $this->scoped(ExtraBox::query(), $request)->findOrFail($id);
+
+        try {
+            $logs = ExtraBoxLog::where('extra_box_id', $box->id)
+                ->orderByDesc('id')->limit(300)->get();
+        } catch (\Throwable $e) {
+            return response()->json([
+                'status' => 'success', 'count' => 0, 'data' => [],
+                'note'   => 'جدول سجل الصناديق غير موجود — نفّذ php artisan migrate',
+            ]);
+        }
+
+        $ids   = $logs->pluck('performed_by')->filter()->unique()->values();
+        $names = $ids->isNotEmpty()
+            ? DB::table('users')->whereIn('id', $ids)->pluck('name', 'id')->toArray()
+            : [];
+
+        $data = $logs->map(fn($l) => [
+            'id'                => $l->id,
+            'action_type'       => $l->action_type,
+            'currency'          => $l->currency,
+            'amount'            => $l->amount,
+            'balance_after'     => $l->balance_after,
+            'note'              => $l->note,
+            'safe_effect'       => $l->safe_effect,
+            'performed_by_name' => $names[$l->performed_by] ?? null,
+            'created_at'        => $l->created_at,
+        ]);
+
+        return response()->json(['status' => 'success', 'count' => $data->count(), 'data' => $data]);
+    }
+
+    // ─── مساعد: نص أثر العملية على الخزنة المرتبطة ───────────────────────
+    private function safeEffect(?array $link, string $currency, string $type): ?string
+    {
+        if (!$link) {
+            return null;
+        }
+        [$kind, $field] = $link;
+        $label = $kind === 'office'
+            ? 'خزنة المكتب (' . ($field === 'balance' ? 'دولار' : 'ليرة سورية') . ')'
+            : 'الخزنة الإلكترونية (' . ExtraBox::currencyName($currency) . ')';
+
+        return ($type === 'on' ? 'خُصم من ' : 'أُضيف إلى ') . $label;
+    }
+
+    // ─── مساعد: كتابة سجل الصندوق (on = عليه | for = له | settle = تسديد) ──
+    private function boxLog(ExtraBox $box, string $type, string $currency, float $amount,
+                            float $balanceAfter, ?string $note, ?string $effect, $userId): void
+    {
+        try {
+            ExtraBoxLog::create([
+                'extra_box_id'  => $box->id,
+                'office_id'     => $box->office_id,
+                'action_type'   => $type,
+                'currency'      => $currency,
+                'amount'        => $amount,
+                'balance_after' => $balanceAfter,
+                'note'          => $note,
+                'safe_effect'   => $effect,
+                'performed_by'  => $userId,
+            ]);
+        } catch (\Throwable $e) {
+            report($e); // لا نُفشل العملية المالية بسبب السجل (مثلاً قبل تشغيل migrate)
+        }
     }
 
     // ─── مساعد: تقييد الصناديق بمكتب المستخدم (إلا super_admin) ───────────

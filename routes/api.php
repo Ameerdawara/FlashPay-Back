@@ -244,6 +244,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/extra-boxes',                              [ExtraBoxController::class, 'index']);
         Route::post('/extra-boxes',                             [ExtraBoxController::class, 'store']);
         Route::get('/extra-boxes/{id}',                        [ExtraBoxController::class, 'show']);
+        Route::get('/extra-boxes/{id}/logs',                   [ExtraBoxController::class, 'logs']);
         Route::put('/extra-boxes/{id}',                        [ExtraBoxController::class, 'update']);
         Route::delete('/extra-boxes/{id}',                     [ExtraBoxController::class, 'destroy']);
         Route::post('/extra-boxes/{id}/deposit',               [ExtraBoxController::class, 'deposit']);
