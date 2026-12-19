@@ -189,6 +189,100 @@ public function getAllBalances(Request $request)
     }
 
     /* ═══════════════════════════════════════════════════
+       POST /electronic-safe/deposit   — إضافة رصيد يدوية
+       POST /electronic-safe/withdraw  — سحب رصيد يدوي
+       يغيّر رصيد الخزنة الإلكترونية فقط (الحقل المختار)
+       ولا يمس خزنة المكتب ولا التداول ولا الأرباح ولا الصناديق الإضافية
+       للمدير (admin) فقط. الملاحظة إلزامية (سبب العملية)
+    ═══════════════════════════════════════════════════ */
+    public function deposit(Request $request)
+    {
+        return $this->manualAdjust($request, 'deposit');
+    }
+
+    public function withdraw(Request $request)
+    {
+        return $this->manualAdjust($request, 'withdraw');
+    }
+
+    private function manualAdjust(Request $request, string $type)
+    {
+        $user = Auth::user();
+
+        if ($user->role !== 'admin') {
+            return response()->json(['status' => 'error', 'message' => 'غير مصرح — هذه العملية للمدير فقط'], 403);
+        }
+        if (!$user->office_id) {
+            return response()->json(['status' => 'error', 'message' => 'حسابك غير مرتبط بمكتب'], 400);
+        }
+
+        $request->validate([
+            'currency_type' => 'required|in:syp_sham_cash,usd_sham_cash,usdt',
+            'amount'        => 'required|numeric|min:0.01',
+            'note'          => 'required|string|max:500',
+        ]);
+
+        return DB::transaction(function () use ($request, $user, $type) {
+            $field  = $request->currency_type;
+            $amount = (float) $request->amount;
+
+            ElectronicSafe::firstOrCreate(['office_id' => $user->office_id]);
+            $eSafe = ElectronicSafe::where('office_id', $user->office_id)->lockForUpdate()->firstOrFail();
+
+            $current = (float) $eSafe->$field;
+
+            if ($type === 'withdraw' && $current < $amount) {
+                return response()->json([
+                    'status'  => 'error',
+                    'message' => 'رصيد الخزنة الإلكترونية غير كافٍ — المتاح: ' . number_format($current, 2),
+                ], 400);
+            }
+
+            $eSafe->$field = $type === 'deposit' ? $current + $amount : $current - $amount;
+            $eSafe->save();
+            $newBalance = (float) $eSafe->$field;
+
+            ElectronicSafeLog::create([
+                'office_id'       => $user->office_id,
+                'currency_type'   => $field,
+                'action_type'     => $type,
+                'amount'          => $amount,
+                'commission_rate' => 0,
+                'net_amount'      => $amount,
+                'profit'          => 0,
+                'note'            => $request->note,
+                'performed_by'    => $user->id,
+            ]);
+
+            // سجل الخزائن العام (اختياري — لا يُفشل العملية إن لم يقبله الجدول)
+            try {
+                $codes = ['syp_sham_cash' => 'SHAM_SYP', 'usd_sham_cash' => 'SHAM_USD', 'usdt' => 'USDT'];
+                DB::table('safe_action_logs')->insert([
+                    'office_id'        => $user->office_id,
+                    'safe_type'        => 'electronic_safe',
+                    'action_type'      => $type,
+                    'currency'         => $codes[$field],
+                    'amount'           => $amount,
+                    'description'      => ($type === 'deposit' ? 'إضافة رصيد يدوية' : 'سحب رصيد يدوي')
+                                        . " ({$codes[$field]}) — {$request->note}",
+                    'performed_by'     => $user->id,
+                    'balance_after'    => $newBalance,
+                    'balance_sy_after' => 0,
+                    'created_at'       => now(),
+                    'updated_at'       => now(),
+                ]);
+            } catch (\Exception $e) { /* تجاهل */ }
+
+            return response()->json([
+                'status'      => 'success',
+                'message'     => $type === 'deposit' ? 'تمت إضافة الرصيد بنجاح' : 'تم سحب الرصيد بنجاح',
+                'currency'    => $field,
+                'new_balance' => $newBalance,
+            ]);
+        });
+    }
+
+    /* ═══════════════════════════════════════════════════
        GET /electronic-safe/logs
        سجل العمليات — فلاتر:
          currency_type, action_type, date_from, date_to, per_page

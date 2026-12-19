@@ -76,6 +76,8 @@ Route::middleware('auth:sanctum')->group(function () {
 
         Route::post('/buy',     [ElectronicSafeController::class, 'buy']);
         Route::post('/sell',    [ElectronicSafeController::class, 'sell']);
+        Route::post('/deposit', [ElectronicSafeController::class, 'deposit']);   // إضافة رصيد يدوية (admin)
+        Route::post('/withdraw',[ElectronicSafeController::class, 'withdraw']);  // سحب رصيد يدوي (admin)
         Route::get('/logs',     [ElectronicSafeController::class, 'logs']);
     });
     // ─── 1. مشتركة: أي مستخدم مسجّل ────────────────────────────────────
