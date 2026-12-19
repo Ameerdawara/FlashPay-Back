@@ -288,8 +288,8 @@ class TransferController extends Controller
     // 1. التحقق من الصلاحيات والبيانات المرسلة حسب دور الموظف
     if (in_array($user->role, ['admin', 'super_admin'])) {
         $request->validate([
-            'status' => 'required|in:ready',
-            'fee'    => 'required|numeric|min:0'
+            'status' => 'required|in:ready,rejected',
+            'fee'    => 'required_if:status,ready|nullable|numeric|min:0'
         ]);
     } elseif (in_array($user->role, ['cashier', 'accountant'])) {
         $request->validate([
@@ -305,42 +305,51 @@ class TransferController extends Controller
 
         // الإدمن يوافق على الحوالة الواردة ويجهزها للاستلام
        if (in_array($user->role, ['admin', 'super_admin'])) {
-            if ($request->status === 'ready' && $transfer->status === 'waiting') {
-               // إرسال إشعار للزبون بأن الحوالة جاهزة
-                $customer = \App\Models\User::find($transfer->sender_id);
-                if ($customer && $customer->fcm_token) {
-                    $fcmService = new \App\Services\FcmService();
-                    $fcmService->sendNotification(
-                        $customer->fcm_token,
-                        "حوالتك جاهزة! ✅",
-                        "طلبك للحوالة رقم ({$transfer->tracking_code}) أصبح جاهزاً للاستلام.",
-                        [
-                            'transfer_id' => (string)$transfer->id,
-                            'type'        => 'transfer_ready',
-                            'click_action' => 'FLUTTER_NOTIFICATION_CLICK'
-                        ]
-                    );
-                }
+            if ($transfer->status !== 'waiting') {
+                return response()->json(['message' => 'لا يمكن تعديل حوالة تمت معالجتها مسبقاً'], 422);
+            }
 
-             //   إرسال رسالة الواتساب
-                $phone = $transfer->receiver_phone;
-                $amount = round((float) $transfer->receive_amount, 2);
-                $currency = $transfer->currency->code ?? '';
-                $whatsappMessage = "مرحباً المستلم الكريم، نعلمك أن حوالتك رقم ({$transfer->tracking_code}) بقيمة $amount $currency أصبحت جاهزة للاستلام الآن من مكتبنا.";
-
+            if ($request->status === 'ready') {
+                // الإشعارات لا يجب أن تُسقط العملية أبداً: أي فشل فيها يُسجَّل فقط
                 try {
-                    Http::post('رابط_الـ_API_الخاص_بمزود_الواتساب', [
-                        'token' => 'YOUR_API_TOKEN',
-                        'to'    => $phone,
-                        'body'  => $whatsappMessage
-                    ]);
-                } catch (\Exception $e) {
-                    Log::error('فشل إرسال رسالة واتساب للحوالة ' . $transfer->id . ' السبب: ' . $e->getMessage());
+                    $customer = \App\Models\User::find($transfer->sender_id);
+                    if ($customer && $customer->fcm_token) {
+                        $fcmService = new \App\Services\FcmService();
+                        $fcmService->sendNotification(
+                            $customer->fcm_token,
+                            "حوالتك جاهزة! ✅",
+                            "طلبك للحوالة رقم ({$transfer->tracking_code}) أصبح جاهزاً للاستلام.",
+                            [
+                                'transfer_id'  => (string) $transfer->id,
+                                'type'         => 'transfer_ready',
+                                'click_action' => 'FLUTTER_NOTIFICATION_CLICK',
+                            ]
+                        );
+                    }
+                } catch (\Throwable $e) {
+                    Log::error('فشل إشعار FCM للحوالة ' . $transfer->id . ': ' . $e->getMessage());
                 }
+
+                // واتساب: يعمل فقط عند ضبط الرابط في config/services.php (whatsapp.url / whatsapp.token)
+                $waUrl = config('services.whatsapp.url');
+                if ($waUrl) {
+                    try {
+                        $amount   = round((float) $transfer->receive_amount, 2);
+                        $currency = $transfer->currency->code ?? '';
+                        Http::timeout(5)->post($waUrl, [
+                            'token' => config('services.whatsapp.token'),
+                            'to'    => $transfer->receiver_phone,
+                            'body'  => "مرحباً المستلم الكريم، نعلمك أن حوالتك رقم ({$transfer->tracking_code}) بقيمة $amount $currency أصبحت جاهزة للاستلام الآن من مكتبنا.",
+                        ]);
+                    } catch (\Throwable $e) {
+                        Log::error('فشل إرسال واتساب للحوالة ' . $transfer->id . ': ' . $e->getMessage());
+                    }
+                }
+
+                $transfer->fee = $request->fee ?? 0;
             }
 
             $transfer->status = $request->status;
-            $transfer->fee = $request->fee;
         }
 
         // الكاشير يسلم المبلغ وينهي الحوالة
@@ -435,6 +444,7 @@ class TransferController extends Controller
         if ($transfer->status === 'completed') {
             $sender = \App\Models\User::find($transfer->sender_id);
             if ($sender && $sender->fcm_token) {
+              try {
                 $fcmService = new \App\Services\FcmService();
                 $fcmService->sendNotification(
                     $sender->fcm_token,
@@ -447,6 +457,9 @@ class TransferController extends Controller
                         'type'            => 'transfer_completed',
                     ]
                 );
+              } catch (\Throwable $e) {
+                Log::error('فشل إشعار اكتمال الحوالة ' . $transfer->id . ': ' . $e->getMessage());
+              }
             }
         }
 
