@@ -70,7 +70,7 @@ class AuthController extends Controller
                 if (!empty($data['city_name'])) {
                     $city = \App\Models\City::where('name', $data['city_name'])->first();
                     if (!$city) {
-                        throw new \Exception('المدينة غير موجودة: ' . $data['city_name']);
+                        throw new \DomainException('المدينة غير موجودة: ' . $data['city_name']);
                     }
                     $data['city_id'] = $city->id;
                     unset($data['city_name']);
@@ -79,7 +79,7 @@ class AuthController extends Controller
                 if (!empty($data['country_name'])) {
                     $country = \App\Models\Country::where('name', $data['country_name'])->first();
                     if (!$country) {
-                        throw new \Exception('الدولة غير موجودة: ' . $data['country_name']);
+                        throw new \DomainException('الدولة غير موجودة: ' . $data['country_name']);
                     }
                     $data['country_id'] = $country->id;
                     unset($data['country_name']);
@@ -98,11 +98,8 @@ class AuthController extends Controller
                 'access_token' => $token,
             ], 201);
 
-        } catch (\Exception $e) {
-            return response()->json([
-                'status'  => 'error',
-                'message' => 'Registration failed: ' . $e->getMessage()
-            ], 500);
+        } catch (\DomainException $e) {
+            return response()->json(['status' => 'error', 'message' => $e->getMessage()], 422);
         }
     }
 
@@ -172,11 +169,8 @@ class AuthController extends Controller
                 'data'    => $user,
             ], 201);
 
-        } catch (\Exception $e) {
-            return response()->json([
-                'status'  => 'error',
-                'message' => 'فشل إنشاء الموظف: ' . $e->getMessage()
-            ], 500);
+        } catch (\DomainException $e) {
+            return response()->json(['status' => 'error', 'message' => $e->getMessage()], 422);
         }
     }
 

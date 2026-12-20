@@ -301,6 +301,7 @@ class TransferController extends Controller
     }
 
     // 2. تطبيق التعديلات داخل Transaction
+    try {
     return DB::transaction(function () use ($request, $transfer, $user) {
 
         // الإدمن يوافق على الحوالة الواردة ويجهزها للاستلام
@@ -367,9 +368,9 @@ class TransferController extends Controller
                         ->where('owner_type', 'App\Models\Office')
                         ->lockForUpdate()
                         ->first();
-                    if (!$officeSafe) throw new \Exception("صندوق المكتب غير موجود");
+                    if (!$officeSafe) throw new \DomainException("صندوق المكتب غير موجود (MainSafe) للمكتب رقم {$transfer->destination_office_id}");
                     if ($officeSafe->balance < $transfer->amount_in_usd) {
-                        throw new \Exception("رصيد صندوق المكتب غير كافٍ لتسليم الحوالة");
+                        throw new \DomainException("رصيد صندوق المكتب الرئيسي غير كافٍ لتسليم الحوالة (المتاح: " . number_format($officeSafe->balance, 2) . " — المطلوب: " . number_format($transfer->amount_in_usd, 2) . ")");
                     }
 
                     $officeSafe->decrement('balance', $transfer->amount_in_usd);
@@ -391,9 +392,9 @@ class TransferController extends Controller
                         ->lockForUpdate()
                         ->first();
 
-                    if (!$officeSafe) throw new \Exception("صندوق المكتب غير موجود");
+                    if (!$officeSafe) throw new \DomainException("صندوق المكتب غير موجود (MainSafe) للمكتب رقم {$transfer->destination_office_id}");
                     if ($officeSafe->balance < $transfer->amount_in_usd) {
-                        throw new \Exception("رصيد صندوق المكتب غير كافٍ لتسليم الحوالة");
+                        throw new \DomainException("رصيد صندوق المكتب الرئيسي غير كافٍ لتسليم الحوالة (المتاح: " . number_format($officeSafe->balance, 2) . " — المطلوب: " . number_format($transfer->amount_in_usd, 2) . ")");
                     }
 
                     $officeSafe->decrement('balance', $transfer->amount_in_usd);
@@ -418,7 +419,8 @@ class TransferController extends Controller
                             $transfer->fee = $profit;
 
                             $profitSafe = \App\Models\ProfitSafe::firstOrCreate(
-                                ['office_id' => $transfer->destination_office_id]
+                                ['office_id' => $transfer->destination_office_id],
+                                ['profit_trade' => 0, 'profit_main' => 0]
                             );
                             $profitSafe->increment('profit_main', $profit);
                         }
@@ -469,6 +471,14 @@ class TransferController extends Controller
             'data'    => $transfer->load(['sender', 'currency', 'sendCurrency', 'sender.country']),
         ], 200);
     });
+    } catch (\DomainException $e) {
+        return response()->json(['message' => $e->getMessage()], 422);
+    } catch (\Throwable $e) {
+        Log::error('update transfer ' . $id . ' failed: ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
+        return response()->json([
+            'message' => config('app.debug') ? $e->getMessage() : 'حدث خطأ غير متوقع أثناء تحديث الحوالة',
+        ], 500);
+    }
 }
     // ─────────────────────────────────────────────────────────────────────
     // GET /agent/safe  — رصيد وسجل الصندوق الخاص بالمندوب

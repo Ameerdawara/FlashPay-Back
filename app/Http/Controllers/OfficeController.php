@@ -63,7 +63,7 @@ public function destroy(Request $request, $id)
         });
         return response()->json(['status' => 'success', 'message' => 'تم الحذف بنجاح']);
     } catch (\Exception $e) {
-        return response()->json(['status' => 'error', 'message' => 'فشل الحذف: ' . $e->getMessage()], 500);
+        throw $e; // يعالجها ApiErrors (مثلاً: بيانات مرتبطة → 409)
     }
 }
    public function store(Request $request)
@@ -129,10 +129,7 @@ $office->profitSafe()->create([
         ], 201);
 
     } catch (\Exception $e) {
-        return response()->json([
-            'status' => 'error',
-            'message' => 'Failed to create office and safes: ' . $e->getMessage()
-        ], 500);
+        throw $e; // يعالجها ApiErrors
     }
 }
 

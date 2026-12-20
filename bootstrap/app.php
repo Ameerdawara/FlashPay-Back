@@ -1,4 +1,5 @@
 <?php
+use App\Exceptions\ApiErrors;
 
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -18,6 +19,6 @@ return Application::configure(basePath: dirname(__DIR__))
     ]);
     $middleware->redirectGuestsTo(fn() => response()->json(["message" => "Unauthenticated"], 401));
 })
-    ->withExceptions(function (Exceptions $exceptions): void {
-        //
+    ->withExceptions(function (Exceptions $exceptions) {
+        ApiErrors::register($exceptions);
     })->create();

@@ -85,7 +85,7 @@ class MainSafeController extends Controller
             return response()->json(['status' => 'success', 'data' => $result]);
 
         } catch (\Exception $e) {
-            return response()->json(['status' => 'error', 'message' => $e->getMessage()], 500);
+            throw $e; // يعالجها ApiErrors برسالة واضحة
         }
     }
 
@@ -125,7 +125,7 @@ class MainSafeController extends Controller
 
             return response()->json(['status' => 'success', 'data' => $result]);
         } catch (\Exception $e) {
-            return response()->json(['status' => 'error', 'message' => $e->getMessage()], 500);
+            throw $e; // يعالجها ApiErrors برسالة واضحة
         }
     }
 
