@@ -32,7 +32,7 @@ class TransferController extends Controller
         $query->where('status', $request->status);
     }
 
-    $query->with(['sender.country', 'currency', 'sendCurrency', 'destinationOffice', 'destinationCountry']);
+    $query->with(['sender.country', 'sender.city', 'currency', 'sendCurrency', 'destinationOffice', 'destinationCountry']);
 
     if ($user->role !== 'super_admin') {
         $query->where('destination_office_id', $user->office_id);
@@ -243,7 +243,14 @@ class TransferController extends Controller
             }
         }
 
+        $oldValues = [];
+        foreach (array_keys($updateFields) as $k) {
+            $oldValues[$k] = $transfer->{$k};
+        }
+
         $transfer->update($updateFields);
+
+        $this->recordHistory($transfer, $oldValues, $updateFields, 'edited');
 
         return response()->json([
             'status'  => 'success',
@@ -259,22 +266,48 @@ class TransferController extends Controller
     {
         $user = Auth::user();
 
+        // علاقة الموظف في الموديل اسمها admin (وليس editor)
         if ($id) {
             $history = TransferHistory::where('transfer_id', $id)
-                ->with('editor')
+                ->with('admin:id,name')
                 ->orderBy('created_at', 'desc')
                 ->get();
         } else {
-            if (!in_array($user->role, ['admin', 'super_admin'])) {
-                return response()->json(['message' => 'غير مصرح'], 403);
+            if (!in_array($user->role, ['admin', 'super_admin', 'accountant'])) {
+                return response()->json(['message' => 'غير مصرح لك بعرض سجل التعديلات'], 403);
             }
-            $history = TransferHistory::with(['transfer', 'editor'])
-                ->orderBy('created_at', 'desc')
-                ->take(200)
-                ->get();
+
+            $query = TransferHistory::with([
+                'transfer:id,tracking_code,sender_id,receiver_name,destination_office_id',
+                'transfer.sender:id,name',
+                'admin:id,name',
+            ])->orderBy('created_at', 'desc');
+
+            // غير السوبر أدمن: سجلات حوالات مكتبه فقط
+            if ($user->role !== 'super_admin') {
+                $query->whereHas('transfer', fn ($q) => $q->where('destination_office_id', $user->office_id));
+            }
+
+            $history = $query->get();   // بدون حد 200: كل السجلات تُعرض
         }
 
-        return response()->json(['status' => 'success', 'data' => $history]);
+        return response()->json(['status' => 'success', 'count' => $history->count(), 'data' => $history]);
+    }
+
+    /** تسجيل سجل تعديل — لا يُسقط العملية الأصلية إن فشل */
+    private function recordHistory(Transfer $transfer, array $old, array $new, string $action): void
+    {
+        try {
+            TransferHistory::create([
+                'transfer_id' => $transfer->id,
+                'admin_id'    => Auth::id(),
+                'old_data'    => $old,
+                'new_data'    => $new,
+                'action'      => $action,
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('فشل تسجيل سجل التعديل للحوالة ' . $transfer->id . ': ' . $e->getMessage());
+        }
     }
 
     // ─────────────────────────────────────────────────────────────────────
@@ -284,6 +317,7 @@ class TransferController extends Controller
 {
     $transfer = Transfer::findOrFail($id);
     $user = Auth::user();
+    $oldSnapshot = ['status' => $transfer->status, 'fee' => $transfer->fee];
 
     // 1. التحقق من الصلاحيات والبيانات المرسلة حسب دور الموظف
     if (in_array($user->role, ['admin', 'super_admin'])) {
@@ -302,7 +336,7 @@ class TransferController extends Controller
 
     // 2. تطبيق التعديلات داخل Transaction
     try {
-    return DB::transaction(function () use ($request, $transfer, $user) {
+    return DB::transaction(function () use ($request, $transfer, $user, $oldSnapshot) {
 
         // الإدمن يوافق على الحوالة الواردة ويجهزها للاستلام
        if (in_array($user->role, ['admin', 'super_admin'])) {
@@ -441,6 +475,14 @@ class TransferController extends Controller
 
         // حفظ التغييرات النهائية
         $transfer->save();
+
+        // سجل التعديلات: تغيير الحالة / العمولة
+        $this->recordHistory(
+            $transfer,
+            $oldSnapshot,
+            ['status' => $transfer->status, 'fee' => $transfer->fee],
+            'status_change'
+        );
 
         // إشعار اكتمال الحوالة
         if ($transfer->status === 'completed') {
